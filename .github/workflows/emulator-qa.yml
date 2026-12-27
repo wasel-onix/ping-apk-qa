@@ -160,6 +160,36 @@ jobs:
           print('not found:', want)
           raise SystemExit(1)
           PYEOF
+          cat > signin.sh <<'SHEOF'
+          #!/bin/sh
+          # $1 = email (empty to skip), $2 = code, $3 = api level
+          SIGNIN="$1"
+          CODE="$2"
+          API="$3"
+          echo "SIGNIN_EMAIL=$SIGNIN"
+          if [ -z "$SIGNIN" ]; then exit 0; fi
+          if [ -n "$CODE" ]; then echo "::add-mask::$CODE"; fi
+          python3 uitap.py "البريد الإلكتروني" || python3 uitap.py "email" || true
+          adb shell input text "$SIGNIN"
+          sleep 1
+          if [ -z "$CODE" ]; then python3 uitap.py "أرسل الرمز" || true; fi
+          echo "CODE_PRESENT=$([ -n "$CODE" ] && echo yes || echo no)"
+          if [ -n "$CODE" ]; then adb shell input text "$CODE"; sleep 1; python3 uitap.py "دخول" || python3 uitap.py "تحقق" || true; sleep 20; fi
+          adb shell screencap -p /sdcard/shot4.png
+          adb pull /sdcard/shot4.png shot4-api$API.png
+          adb shell dumpsys activity activities > dumpsys4-api$API.txt
+          adb logcat -d > logcat5-api$API.txt
+          adb shell input swipe 400 1200 400 300 300
+          sleep 2
+          adb shell screencap -p /sdcard/shot5.png
+          adb pull /sdcard/shot5.png shot5-api$API.png
+          adb shell am force-stop app.ping
+          sleep 2
+          adb shell monkey -p app.ping -c android.intent.category.LAUNCHER 1
+          sleep 20
+          adb shell screencap -p /sdcard/shot6.png
+          adb pull /sdcard/shot6.png shot6-api$API.png
+          SHEOF
 
       - name: Boot emulator, install, launch, capture
         uses: reactivecircus/android-emulator-runner@v2
@@ -211,37 +241,7 @@ jobs:
             adb shell pidof app.ping > soakpid-api${{ matrix.api }}.txt || true
             adb shell dumpsys activity activities > soak2-api${{ matrix.api }}.txt
             adb logcat -d > logcat4-api${{ matrix.api }}.txt
-            echo "SIGNIN_EMAIL=${{ inputs.signin_email }}"
-            SIGNIN='${{ inputs.signin_email }}'
-            CODE='${{ inputs.signin_code }}'
-            if [ -n "$CODE" ]; then echo "::add-mask::$CODE"; fi
-            if [ -n "$SIGNIN" ]; then
-              python3 uitap.py "البريد الإلكتروني" || python3 uitap.py "email" || true
-              adb shell input text "$SIGNIN"
-              sleep 1
-              if [ -z "$CODE" ]; then python3 uitap.py "أرسل الرمز" || true; fi
-              echo "CODE_PRESENT=$([ -n "$CODE" ] && echo yes || echo no)"
-              if [ -n "$CODE" ]; then
-                adb shell input text "$CODE"
-                sleep 1
-                python3 uitap.py "دخول" || python3 uitap.py "تحقق" || true
-                sleep 20
-              fi
-              adb shell screencap -p /sdcard/shot4.png
-              adb pull /sdcard/shot4.png shot4-api${{ matrix.api }}.png
-              adb shell dumpsys activity activities > dumpsys4-api${{ matrix.api }}.txt
-              adb logcat -d > logcat5-api${{ matrix.api }}.txt
-              adb shell input swipe 400 1200 400 300 300
-              sleep 2
-              adb shell screencap -p /sdcard/shot5.png
-              adb pull /sdcard/shot5.png shot5-api${{ matrix.api }}.png
-              adb shell am force-stop app.ping
-              sleep 2
-              adb shell monkey -p app.ping -c android.intent.category.LAUNCHER 1
-              sleep 20
-              adb shell screencap -p /sdcard/shot6.png
-              adb pull /sdcard/shot6.png shot6-api${{ matrix.api }}.png
-            fi
+            sh signin.sh "${{ inputs.signin_email }}" "${{ inputs.signin_code }}" "${{ matrix.api }}"
             python3 -m pip install --quiet --disable-pip-version-check pillow || true
             python3 -c "from PIL import Image; im=Image.open('shot1-api${{ matrix.api }}.png'); im.thumbnail((240,240)); im.convert('RGB').save('small-api${{ matrix.api }}.jpg', quality=40)" || true
             ls -l small-api${{ matrix.api }}.jpg || echo "NO_SMALL_JPEG"
