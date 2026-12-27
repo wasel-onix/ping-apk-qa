@@ -91,7 +91,7 @@ jobs:
             adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
             adb logcat -d > logcat-api${{ matrix.api }}.txt
             python3 -m pip install --quiet --disable-pip-version-check pillow || true
-            python3 -c "from PIL import Image; im=Image.open('shot1-api${{ matrix.api }}.png'); im.thumbnail((540,540)); im.convert('RGB').save('small-api${{ matrix.api }}.jpg', quality=55)" || true
+            python3 -c "from PIL import Image; im=Image.open('shot1-api${{ matrix.api }}.png'); im.thumbnail((240,240)); im.convert('RGB').save('small-api${{ matrix.api }}.jpg', quality=40)" || true
             ls -l small-api${{ matrix.api }}.jpg || echo "NO_SMALL_JPEG"
             echo "=== SHOT_B64_BEGIN api=${{ matrix.api }} ==="
             base64 -w0 small-api${{ matrix.api }}.jpg 2>/dev/null | fold -w 200 | head -c 200000 || true
