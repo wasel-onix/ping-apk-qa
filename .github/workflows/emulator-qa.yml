@@ -90,11 +90,11 @@ jobs:
             adb pull /sdcard/shot1.png shot1-api${{ matrix.api }}.png
             adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
             adb logcat -d > logcat-api${{ matrix.api }}.txt
-            # small jpeg as base64 so the screenshot is readable straight from the log
-            (convert shot1-api${{ matrix.api }}.png -resize 540x -quality 55 small-api${{ matrix.api }}.jpg 2>/dev/null \
-              && echo "=== SHOT_B64_BEGIN api=${{ matrix.api }} ===" \
-              && base64 -w0 small-api${{ matrix.api }}.jpg | fold -w 200 \
-              && echo "=== SHOT_B64_END ===") || echo "no small jpg produced"
+            convert shot1-api${{ matrix.api }}.png -resize 540x -quality 55 small-api${{ matrix.api }}.jpg || true
+            echo "=== SHOT_B64_BEGIN api=${{ matrix.api }} ==="
+            base64 -w0 small-api${{ matrix.api }}.jpg 2>/dev/null | fold -w 200 || true
+            echo "=== SHOT_B64_END ==="
+            grep -nE "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|VerifyError" logcat-api${{ matrix.api }}.txt || echo "NO_FATAL_MARKERS_IN_LOGCAT"
             adb shell pidof app.ping && echo "process alive" || echo "process NOT alive"
             echo "=== fatal / compat markers ==="
             grep -nE "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|VerifyError|AndroidRuntime.*app\.ping|minSdk|INSTALL_FAILED" logcat-api${{ matrix.api }}.txt || echo "none found"
