@@ -90,9 +90,10 @@ jobs:
             adb pull /sdcard/shot1.png shot1-api${{ matrix.api }}.png
             adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
             adb logcat -d > logcat-api${{ matrix.api }}.txt
-            convert shot1-api${{ matrix.api }}.png -resize 540x -quality 55 small-api${{ matrix.api }}.jpg || true
+            command -v ffmpeg && ffmpeg -loglevel error -y -i shot1-api${{ matrix.api }}.png -vf scale=540:-1 -q:v 6 small-api${{ matrix.api }}.jpg || true
+            ls -l small-api${{ matrix.api }}.jpg || echo "NO_SMALL_JPEG"
             echo "=== SHOT_B64_BEGIN api=${{ matrix.api }} ==="
-            base64 -w0 small-api${{ matrix.api }}.jpg 2>/dev/null | fold -w 200 || true
+            base64 -w0 small-api${{ matrix.api }}.jpg 2>/dev/null | fold -w 200 | head -c 200000 || true
             echo "=== SHOT_B64_END ==="
             grep -nE "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|VerifyError" logcat-api${{ matrix.api }}.txt || echo "NO_FATAL_MARKERS_IN_LOGCAT"
             adb shell pidof app.ping && echo "process alive" || echo "process NOT alive"
