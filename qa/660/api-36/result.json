@@ -1,5 +1,5 @@
-{"version_code":660,"api_level":36,"min_sdk":26,"verdict":"ok","displayed":"Displayed app.ping/.MainActivity for user 0: +1s471ms","mresumed":"app.ping/.MainActivity","focus_timeout":0
+{"version_code":660,"api_level":36,"min_sdk":26,"verdict":"ok","displayed":"Displayed app.ping/.MainActivity for user 0: +1s343ms","mresumed":"app.ping/.MainActivity","focus_timeout":0
 0,"dialog_tapped":true,"crash_lines":0
 0,"shot_present":true,"shot2_present":true,"second_launch_ok":false,"second_anr":0
 0,"soak_alive":true,"soak_resumed":true,"soak_crash":0
-0,"logcat_bytes":867656}
+0,"logcat_bytes":744882}
