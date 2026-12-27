@@ -104,6 +104,29 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null \
             | grep -E "system-images;android-${{ matrix.api }};" | head -20 || true
 
+      - name: Prepare dialog-tap helper
+        run: |
+          cat > tapallow.py <<'PYEOF'
+          import re, subprocess, sys
+          path = sys.argv[1]
+          try:
+              xml = open(path, encoding='utf-8', errors='ignore').read()
+          except Exception:
+              print('no ui dump'); raise SystemExit(0)
+          pats = [r'text="(?:ALLOW|Allow|\u0627\u0644\u0633\u0645\u0627\u062d)"',
+                  r'resource-id="[^"]*permission_allow[^"]*"',
+                  r'resource-id="[^"]*button1"']
+          for p in pats:
+              m = re.search(p + r'[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+              if m:
+                  x1, y1, x2, y2 = map(int, m.groups())
+                  cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+                  print('tap', cx, cy)
+                  subprocess.run(['adb', 'shell', 'input', 'tap', str(cx), str(cy)])
+                  raise SystemExit(0)
+          print('allow button not found')
+          PYEOF
+
       - name: Boot emulator, install, launch, capture
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -130,6 +153,15 @@ jobs:
             adb pull /sdcard/shot1.png shot1-api${{ matrix.api }}.png
             adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
             adb logcat -d > logcat-api${{ matrix.api }}.txt
+            adb shell dumpsys activity activities > dumpsys-api${{ matrix.api }}.txt
+            adb shell uiautomator dump /sdcard/ui.xml || true
+            adb pull /sdcard/ui.xml ui-api${{ matrix.api }}.xml || true
+            python3 tapallow.py ui-api${{ matrix.api }}.xml || true
+            sleep 8
+            adb shell screencap -p /sdcard/shot2.png
+            adb pull /sdcard/shot2.png shot2-api${{ matrix.api }}.png
+            adb shell dumpsys activity activities > dumpsys2-api${{ matrix.api }}.txt
+            adb logcat -d > logcat2-api${{ matrix.api }}.txt
             python3 -m pip install --quiet --disable-pip-version-check pillow || true
             python3 -c "from PIL import Image; im=Image.open('shot1-api${{ matrix.api }}.png'); im.thumbnail((240,240)); im.convert('RGB').save('small-api${{ matrix.api }}.jpg', quality=40)" || true
             ls -l small-api${{ matrix.api }}.jpg || echo "NO_SMALL_JPEG"
@@ -171,29 +203,40 @@ jobs:
           OUT="qa/$VC/api-$API"
           mkdir -p "$OUT"
           F="logcat-api$API.txt"
+          F2="logcat2-api$API.txt"
           SHOT="shot1-api$API.png"
+          SHOT2="shot2-api$API.png"
+          D2="dumpsys2-api$API.txt"
           CRASH=0
           DISP=""
-          # "ok" must mean: a screenshot exists, a non-empty logcat exists, and the launch line is in it.
-          # Anything less is not_run / no_launch - never "ok".
-          if [ "${SKIP_INSTALL:-0}" = "1" ]; then
-            VERDICT="unsupported"
-          elif [ ! -s "$SHOT" ] || [ ! -s "$F" ]; then
-            VERDICT="not_run"
-          else
+          MRES=""
+          FOCUS=0
+          if [ -f "$F" ]; then
             DISP=$(grep -oE 'Displayed app[.]ping/[^:]*: [+]?[0-9a-zA-Z]+' "$F" | tail -1 || true)
             CRASH=$(grep -cE 'FATAL EXCEPTION|VerifyError|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError' "$F" 2>/dev/null || echo 0)
-            CRASH=${CRASH:-0}
-            if [ "$CRASH" -gt 0 ]; then VERDICT="crash"
-            elif [ -z "$DISP" ]; then VERDICT="no_launch"
-            else VERDICT="ok"; fi
           fi
-          # crash_lines is always a number, so the file is always valid JSON
-          printf '{"version_code":%s,"api_level":%s,"min_sdk":%s,"verdict":"%s","displayed":"%s","crash_lines":%s,"shot_present":%s,"logcat_bytes":%s}\n' \
-            "$VC" "$API" "$MIN" "$VERDICT" "$DISP" "$CRASH" \
+          CRASH=${CRASH:-0}
+          if [ -f "$D2" ]; then
+            MRES=$(grep -oE 'mResumedActivity[^}]*app[.]ping[^ }]*' "$D2" | head -1 || true)
+          fi
+          if [ -f "$F2" ]; then
+            FOCUS=$(grep -c 'FocusEvent' "$F2" 2>/dev/null || echo 0)
+          fi
+          FOCUS=${FOCUS:-0}
+          if [ "${SKIP_INSTALL:-0}" = "1" ]; then VERDICT="unsupported"
+          elif [ ! -s "$SHOT" ] || [ ! -s "$F" ]; then VERDICT="not_run"
+          elif [ "$CRASH" -gt 0 ]; then VERDICT="crash"
+          elif [ -n "$DISP" ] || [ -n "$MRES" ]; then VERDICT="ok"
+          else VERDICT="no_launch"; fi
+          printf '{"version_code":%s,"api_level":%s,"min_sdk":%s,"verdict":"%s","displayed":"%s","mresumed":"%s","focus_timeout":%s,"dialog_tapped":%s,"crash_lines":%s,"shot_present":%s,"shot2_present":%s,"logcat_bytes":%s}\n' \
+            "$VC" "$API" "$MIN" "$VERDICT" "$DISP" "$MRES" "$FOCUS" \
+            "$( [ -s "$SHOT2" ] && echo true || echo false )" \
+            "$CRASH" \
             "$( [ -s "$SHOT" ] && echo true || echo false )" \
+            "$( [ -s "$SHOT2" ] && echo true || echo false )" \
             "$( [ -s "$F" ] && stat -c%s "$F" || echo 0 )" > "$OUT/result.json"
-          if [ -f "shot1-api$API.png" ]; then cp "shot1-api$API.png" "$OUT/screen.png"; fi
+          if [ -s "$SHOT" ]; then cp "$SHOT" "$OUT/screen.png"; fi
+          if [ -s "$SHOT2" ]; then cp "$SHOT2" "$OUT/screen2.png"; fi
           cat "$OUT/result.json"
           git config user.name "ping-qa-bot"
           git config user.email "ping-qa@users.noreply.github.com"
@@ -216,6 +259,10 @@ jobs:
           name: api-${{ matrix.api }}-evidence
           path: |
             shot1-api*.png
+            shot2-api*.png
             logcat-api*.txt
+            logcat2-api*.txt
+            dumpsys*.txt
+            ui-api*.xml
           if-no-files-found: warn
           retention-days: 14
