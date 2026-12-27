@@ -1,0 +1,4 @@
+{"version_code":663,"api_level":36,"min_sdk":26,"verdict":"crash","displayed":"","mresumed":"","focus_timeout":0
+0,"dialog_tapped":true,"crash_lines":3,"shot_present":true,"shot2_present":true,"second_launch_ok":false,"second_anr":0
+0,"soak_alive":false,"soak_resumed":false,"soak_crash":0
+0,"logcat_bytes":1030156}
