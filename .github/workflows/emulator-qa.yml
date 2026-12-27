@@ -22,7 +22,7 @@ on:
         default: '24,23'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   emulator:
@@ -112,6 +112,25 @@ jobs:
             exit 1
           fi
           echo "no fatal markers on API ${{ matrix.api }}"
+
+      - name: Publish result into the repo
+        if: always()
+        run: |
+          set -euo pipefail
+          VC='${{ inputs.version_code }}'
+          API='${{ matrix.api }}'
+          OUT="qa/$VC/api-$API"
+          mkdir -p "$OUT"
+          F="logcat-api$API.txt"
+          DISP=$(grep -oE 'Displayed app[.]ping/[^:]*: [+]?[0-9a-zA-Z]+' "$F" | tail -1 || true)
+          CRASH=$(grep -cE 'FATAL EXCEPTION|VerifyError|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError' "$F" || true)
+          printf '{"version_code":%s,"api_level":%s,"displayed":"%s","crash_lines":%s}\n' "$VC" "$API" "$DISP" "$CRASH" > "$OUT/result.json"
+          if [ -f "shot1-api$API.png" ]; then cp "shot1-api$API.png" "$OUT/screen.png"; fi
+          git config user.name "ping-qa-bot"
+          git config user.email "ping-qa@users.noreply.github.com"
+          git add -A qa/
+          git commit -m "qa: $VC api-$API" || true
+          git push
 
       - name: Upload evidence
         if: always()
