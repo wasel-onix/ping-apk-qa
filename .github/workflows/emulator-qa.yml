@@ -171,6 +171,12 @@ jobs:
             adb pull /sdcard/shot3.png shot3-api${{ matrix.api }}.png
             adb shell dumpsys activity activities > dumpsys3-api${{ matrix.api }}.txt
             adb logcat -d > logcat3-api${{ matrix.api }}.txt
+            adb shell dumpsys activity activities > soak-api${{ matrix.api }}.txt
+            adb logcat -c
+            sleep 30
+            adb shell pidof app.ping > soakpid-api${{ matrix.api }}.txt || true
+            adb shell dumpsys activity activities > soak2-api${{ matrix.api }}.txt
+            adb logcat -d > logcat4-api${{ matrix.api }}.txt
             python3 -m pip install --quiet --disable-pip-version-check pillow || true
             python3 -c "from PIL import Image; im=Image.open('shot1-api${{ matrix.api }}.png'); im.thumbnail((240,240)); im.convert('RGB').save('small-api${{ matrix.api }}.jpg', quality=40)" || true
             ls -l small-api${{ matrix.api }}.jpg || echo "NO_SMALL_JPEG"
@@ -233,6 +239,16 @@ jobs:
           fi
           FOCUS=${FOCUS:-0}
           S3="shot3-api$API.png"
+          PIDF="soakpid-api$API.txt"
+          SOAK2="soak2-api$API.txt"
+          F4="logcat4-api$API.txt"
+          SOAK_ALIVE=false
+          SOAK_RESUMED=false
+          SOAK_CRASH=0
+          if [ -s "$PIDF" ] && grep -q '[0-9]' "$PIDF"; then SOAK_ALIVE=true; fi
+          if [ -s "$SOAK2" ] && grep -E 'mResumedActivity|topResumedActivity' "$SOAK2" | grep -q 'app[.]ping/'; then SOAK_RESUMED=true; fi
+          if [ -s "$F4" ]; then SOAK_CRASH=$(grep -cE 'FATAL EXCEPTION|ANR in app.ping|VerifyError' "$F4" 2>/dev/null || echo 0); fi
+          SOAK_CRASH=${SOAK_CRASH:-0}
           F3="logcat3-api$API.txt"
           SECOND=false
           ANR3=0
@@ -246,13 +262,13 @@ jobs:
           elif [ "$CRASH" -gt 0 ]; then VERDICT="crash"
           elif [ -n "$DISP" ] || [ -n "$MRES" ]; then VERDICT="ok"
           else VERDICT="no_launch"; fi
-          printf '{"version_code":%s,"api_level":%s,"min_sdk":%s,"verdict":"%s","displayed":"%s","mresumed":"%s","focus_timeout":%s,"dialog_tapped":%s,"crash_lines":%s,"shot_present":%s,"shot2_present":%s,"second_launch_ok":%s,"second_anr":%s,"logcat_bytes":%s}\n' \
+          printf '{"version_code":%s,"api_level":%s,"min_sdk":%s,"verdict":"%s","displayed":"%s","mresumed":"%s","focus_timeout":%s,"dialog_tapped":%s,"crash_lines":%s,"shot_present":%s,"shot2_present":%s,"second_launch_ok":%s,"second_anr":%s,"soak_alive":%s,"soak_resumed":%s,"soak_crash":%s,"logcat_bytes":%s}\n' \
             "$VC" "$API" "$MIN" "$VERDICT" "$DISP" "$MRES" "$FOCUS" \
             "$( [ -s "$SHOT2" ] && echo true || echo false )" \
             "$CRASH" \
             "$( [ -s "$SHOT" ] && echo true || echo false )" \
             "$( [ -s "$SHOT2" ] && echo true || echo false )" \
-            "$SECOND" "$ANR3" \
+            "$SECOND" "$ANR3" "$SOAK_ALIVE" "$SOAK_RESUMED" "$SOAK_CRASH" \
             "$( [ -s "$F" ] && stat -c%s "$F" || echo 0 )" > "$OUT/result.json"
           if [ -s "$SHOT" ]; then cp "$SHOT" "$OUT/screen.png"; fi
           if [ -s "$SHOT2" ]; then cp "$SHOT2" "$OUT/screen2.png"; fi
@@ -284,6 +300,8 @@ jobs:
             logcat-api*.txt
             logcat2-api*.txt
             logcat3-api*.txt
+            logcat4-api*.txt
+            soak*.txt
             dumpsys*.txt
             ui-api*.xml
           if-no-files-found: warn
