@@ -4,22 +4,28 @@ name: Ping APK emulator QA
 # NOT a physical device. Proves: the build installs, launches, and does not crash
 # on a given API level. Does NOT prove: behavior on the user's own phone,
 # in-app update flow, or anything requiring a signed-in account.
+#
+# An API level below the APK's minSdk is reported as "unsupported", not as a crash.
 
 on:
   workflow_dispatch:
     inputs:
       version_code:
-        description: 'Ping versionCode to test (e.g. 647)'
+        description: 'Ping versionCode to test (e.g. 650)'
         required: true
-        default: '647'
+        default: '650'
       apk_sha256:
         description: 'Expected sha256 of the APK bytes'
         required: true
-        default: '965fb6244fdba81bfc3585e8c971a0a52b34c4e2cf7d0d9baa903a2b61b0e5ff'
+        default: '9b7d3cfd536c7266e0100c23d9a9c384b88b9d9749375a9d680131e5f3ea45ba'
+      apk_url:
+        description: 'Full URL of the APK to test (defaults to the live download site)'
+        required: false
+        default: ''
       api_level:
-        description: 'Comma-separated API levels (23 = Android 6, 24 = Android 7)'
+        description: 'Comma-separated API levels. Levels below the APK minSdk come back as unsupported, not as crashes'
         required: true
-        default: '24,23'
+        default: '30,34,36'
 
 permissions:
   contents: write
@@ -34,6 +40,12 @@ jobs:
       matrix:
         api: ${{ fromJSON(format('[{0}]', inputs.api_level)) }}
     steps:
+      - name: Checkout (needed to publish the result into the repo)
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -47,7 +59,8 @@ jobs:
           set -euo pipefail
           VC='${{ inputs.version_code }}'
           WANT='${{ inputs.apk_sha256 }}'
-          URL="https://ping-app-15y.pages.dev/d/ping-${VC}.apk"
+          URL='${{ inputs.apk_url }}'
+          if [ -z "$URL" ]; then URL="https://ping-app-15y.pages.dev/d/ping-${VC}.apk"; fi
           echo "GET $URL"
           curl -sSL --fail --retry 3 -o ping.apk "$URL"
           GOT=$(sha256sum ping.apk | awk '{print $1}')
@@ -61,6 +74,30 @@ jobs:
           fi
           echo "APK_SHA=$GOT" >> "$GITHUB_ENV"
           echo "APK_SIZE=$SIZE" >> "$GITHUB_ENV"
+
+      - name: Read APK minSdk
+        run: |
+          set -euo pipefail
+          MIN=""
+          AA=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/apkanalyzer 2>/dev/null | head -1 || true)
+          if [ -n "$AA" ]; then
+            MIN=$("$AA" manifest min-sdk ping.apk 2>/dev/null | tr -dc '0-9' || true)
+          fi
+          if [ -z "$MIN" ]; then
+            A2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1 || true)
+            if [ -n "$A2" ]; then
+              MIN=$("$A2" dump badging ping.apk 2>/dev/null | grep -oE "sdkVersion:'[0-9]+'" | grep -oE '[0-9]+' | head -1 || true)
+            fi
+          fi
+          if [ -z "$MIN" ]; then
+            A1=$(ls "$ANDROID_HOME"/build-tools/*/aapt 2>/dev/null | sort -V | tail -1 || true)
+            if [ -n "$A1" ]; then
+              MIN=$("$A1" dump badging ping.apk 2>/dev/null | grep -oE "sdkVersion:'[0-9]+'" | grep -oE '[0-9]+' | head -1 || true)
+            fi
+          fi
+          MIN=${MIN:-0}
+          echo "minSdk=$MIN"
+          echo "MIN_SDK=$MIN" >> "$GITHUB_ENV"
 
       - name: Show available system images for this API level
         run: |
@@ -78,6 +115,11 @@ jobs:
           emulator-boot-timeout: 900
           script: |
             set -x
+            if [ "${MIN_SDK:-0}" -gt "${{ matrix.api }}" ]; then
+              echo "::notice::API ${{ matrix.api }} is below the APK minSdk (${MIN_SDK}) - install not attempted"
+              echo "SKIP_INSTALL=1" >> "$GITHUB_ENV"
+              exit 0
+            fi
             adb devices
             adb shell getprop ro.build.version.release
             adb shell getprop ro.build.version.sdk
@@ -104,6 +146,10 @@ jobs:
       - name: Fail the job on crash or compat error
         run: |
           set -euo pipefail
+          if [ "${SKIP_INSTALL:-0}" = "1" ]; then
+            echo "::notice::API ${{ matrix.api }} is below the APK minSdk (${MIN_SDK}) - unsupported, not a crash"
+            exit 0
+          fi
           F="logcat-api${{ matrix.api }}.txt"
           if [ ! -f "$F" ]; then echo "::error::no logcat captured"; exit 1; fi
           if grep -qE "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|VerifyError" "$F"; then
@@ -119,18 +165,36 @@ jobs:
           set -euo pipefail
           VC='${{ inputs.version_code }}'
           API='${{ matrix.api }}'
+          MIN="${MIN_SDK:-0}"
           OUT="qa/$VC/api-$API"
           mkdir -p "$OUT"
           F="logcat-api$API.txt"
-          DISP=$(grep -oE 'Displayed app[.]ping/[^:]*: [+]?[0-9a-zA-Z]+' "$F" | tail -1 || true)
-          CRASH=$(grep -cE 'FATAL EXCEPTION|VerifyError|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError' "$F" || true)
-          printf '{"version_code":%s,"api_level":%s,"displayed":"%s","crash_lines":%s}\n' "$VC" "$API" "$DISP" "$CRASH" > "$OUT/result.json"
+          if [ "${SKIP_INSTALL:-0}" = "1" ]; then
+            VERDICT="unsupported"
+            DISP=""
+            CRASH=0
+          else
+            DISP=$(grep -oE 'Displayed app[.]ping/[^:]*: [+]?[0-9a-zA-Z]+' "$F" | tail -1 || true)
+            CRASH=$(grep -cE 'FATAL EXCEPTION|VerifyError|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError' "$F" || true)
+            if [ "${CRASH:-0}" -gt 0 ]; then VERDICT="crash"; else VERDICT="ok"; fi
+          fi
+          printf '{"version_code":%s,"api_level":%s,"min_sdk":%s,"verdict":"%s","displayed":"%s","crash_lines":%s}\n' \
+            "$VC" "$API" "$MIN" "$VERDICT" "$DISP" "$CRASH" > "$OUT/result.json"
           if [ -f "shot1-api$API.png" ]; then cp "shot1-api$API.png" "$OUT/screen.png"; fi
+          cat "$OUT/result.json"
           git config user.name "ping-qa-bot"
           git config user.email "ping-qa@users.noreply.github.com"
-          git add -A qa/
-          git commit -m "qa: $VC api-$API" || true
-          git push origin HEAD:main
+          git add -A "qa/$VC"
+          git commit -m "qa: $VC api-$API" || echo "nothing to commit"
+          for i in 1 2 3 4 5; do
+            if git pull --rebase --autostash origin main >/dev/null 2>&1 && git push origin HEAD:main; then
+              echo "pushed on attempt $i"
+              break
+            fi
+            echo "push attempt $i failed, retrying"
+            sleep 5
+            if [ "$i" = "5" ]; then echo "::error::could not push qa/$VC/api-$API"; exit 1; fi
+          done
 
       - name: Upload evidence
         if: always()
