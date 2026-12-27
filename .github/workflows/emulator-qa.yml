@@ -83,13 +83,18 @@ jobs:
             adb shell getprop ro.build.version.sdk
             adb install -r ping.apk || adb install -r -d ping.apk
             adb shell pm list packages | grep app.ping || echo "::error::app.ping not installed"
-            adb logcat -c
+            adb logcat -c || true
             adb shell monkey -p app.ping -c android.intent.category.LAUNCHER 1
             sleep 60
             adb shell screencap -p /sdcard/shot1.png
             adb pull /sdcard/shot1.png shot1-api${{ matrix.api }}.png
             adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
             adb logcat -d > logcat-api${{ matrix.api }}.txt
+            # small jpeg as base64 so the screenshot is readable straight from the log
+            (convert shot1-api${{ matrix.api }}.png -resize 540x -quality 55 small-api${{ matrix.api }}.jpg 2>/dev/null \
+              && echo "=== SHOT_B64_BEGIN api=${{ matrix.api }} ===" \
+              && base64 -w0 small-api${{ matrix.api }}.jpg | fold -w 200 \
+              && echo "=== SHOT_B64_END ===") || echo "no small jpg produced"
             adb shell pidof app.ping && echo "process alive" || echo "process NOT alive"
             echo "=== fatal / compat markers ==="
             grep -nE "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|VerifyError|AndroidRuntime.*app\.ping|minSdk|INSTALL_FAILED" logcat-api${{ matrix.api }}.txt || echo "none found"
