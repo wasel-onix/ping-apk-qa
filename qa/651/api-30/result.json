@@ -1,1 +1,2 @@
-{"version_code":651,"api_level":30,"min_sdk":26,"verdict":"crash","displayed":"","crash_lines":1,"shot_present":true,"logcat_bytes":178157}
+{"version_code":651,"api_level":30,"min_sdk":26,"verdict":"ok","displayed":"Displayed app.ping/.MainActivity: +488ms","crash_lines":0
+0,"shot_present":true,"logcat_bytes":255310}
