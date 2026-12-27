@@ -1,0 +1,3 @@
+{"version_code":652,"api_level":30,"min_sdk":26,"verdict":"ok","displayed":"Displayed app.ping/.MainActivity: +591ms","mresumed":"mResumedActivity: ActivityRecord{1ca1cda u0 app.ping/.MainActivity","focus_timeout":0
+0,"dialog_tapped":true,"crash_lines":0
+0,"shot_present":true,"shot2_present":true,"logcat_bytes":179256}
