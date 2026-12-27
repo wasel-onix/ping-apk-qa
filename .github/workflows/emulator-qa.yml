@@ -22,6 +22,14 @@ on:
         description: 'Full URL of the APK to test (defaults to the live download site)'
         required: false
         default: ''
+      signin_email:
+        description: 'Optional: email to sign in with inside the app (leave empty to skip)'
+        required: false
+        default: ''
+      signin_code:
+        description: 'Optional: 6-digit sign-in code for signin_email (never logged)'
+        required: false
+        default: ''
       api_level:
         description: 'Comma-separated API levels. Levels below the APK minSdk come back as unsupported, not as crashes'
         required: true
@@ -126,6 +134,32 @@ jobs:
                   raise SystemExit(0)
           print('allow button not found')
           PYEOF
+          cat > uitap.py <<'PYEOF'
+          import re, subprocess, sys
+          want = sys.argv[1]
+          subprocess.run(['adb', 'shell', 'uiautomator', 'dump', '/sdcard/ui.xml'], capture_output=True)
+          subprocess.run(['adb', 'pull', '/sdcard/ui.xml', 'ui.xml'], capture_output=True)
+          try:
+              xml = open('ui.xml', encoding='utf-8', errors='ignore').read()
+          except Exception:
+              print('no dump'); raise SystemExit(1)
+          for m in re.finditer(r'<node[^>]*>', xml):
+              tag = m.group(0)
+              txt = re.search(r'text="([^"]*)"', tag)
+              desc = re.search(r'content-desc="([^"]*)"', tag)
+              b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tag)
+              if not b:
+                  continue
+              for cand in (txt.group(1) if txt else '', desc.group(1) if desc else ''):
+                  if cand and want in cand:
+                      x1, y1, x2, y2 = map(int, b.groups())
+                      cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+                      print('tap', cand, cx, cy)
+                      subprocess.run(['adb', 'shell', 'input', 'tap', str(cx), str(cy)])
+                      raise SystemExit(0)
+          print('not found:', want)
+          raise SystemExit(1)
+          PYEOF
 
       - name: Boot emulator, install, launch, capture
         uses: reactivecircus/android-emulator-runner@v2
@@ -177,6 +211,37 @@ jobs:
             adb shell pidof app.ping > soakpid-api${{ matrix.api }}.txt || true
             adb shell dumpsys activity activities > soak2-api${{ matrix.api }}.txt
             adb logcat -d > logcat4-api${{ matrix.api }}.txt
+            echo "SIGNIN_EMAIL=${{ inputs.signin_email }}"
+            SIGNIN='${{ inputs.signin_email }}'
+            CODE='${{ inputs.signin_code }}'
+            if [ -n "$CODE" ]; then echo "::add-mask::$CODE"; fi
+            if [ -n "$SIGNIN" ]; then
+              python3 uitap.py "البريد الإلكتروني" || python3 uitap.py "email" || true
+              adb shell input text "$SIGNIN"
+              sleep 1
+              if [ -z "$CODE" ]; then python3 uitap.py "أرسل الرمز" || true; fi
+              echo "CODE_PRESENT=$([ -n "$CODE" ] && echo yes || echo no)"
+              if [ -n "$CODE" ]; then
+                adb shell input text "$CODE"
+                sleep 1
+                python3 uitap.py "دخول" || python3 uitap.py "تحقق" || true
+                sleep 20
+              fi
+              adb shell screencap -p /sdcard/shot4.png
+              adb pull /sdcard/shot4.png shot4-api${{ matrix.api }}.png
+              adb shell dumpsys activity activities > dumpsys4-api${{ matrix.api }}.txt
+              adb logcat -d > logcat5-api${{ matrix.api }}.txt
+              adb shell input swipe 400 1200 400 300 300
+              sleep 2
+              adb shell screencap -p /sdcard/shot5.png
+              adb pull /sdcard/shot5.png shot5-api${{ matrix.api }}.png
+              adb shell am force-stop app.ping
+              sleep 2
+              adb shell monkey -p app.ping -c android.intent.category.LAUNCHER 1
+              sleep 20
+              adb shell screencap -p /sdcard/shot6.png
+              adb pull /sdcard/shot6.png shot6-api${{ matrix.api }}.png
+            fi
             python3 -m pip install --quiet --disable-pip-version-check pillow || true
             python3 -c "from PIL import Image; im=Image.open('shot1-api${{ matrix.api }}.png'); im.thumbnail((240,240)); im.convert('RGB').save('small-api${{ matrix.api }}.jpg', quality=40)" || true
             ls -l small-api${{ matrix.api }}.jpg || echo "NO_SMALL_JPEG"
