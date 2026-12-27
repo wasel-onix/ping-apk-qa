@@ -1,0 +1,118 @@
+name: Ping APK emulator QA
+
+# Runs the real APK on real Android emulators (KVM-backed GitHub runners).
+# NOT a physical device. Proves: the build installs, launches, and does not crash
+# on a given API level. Does NOT prove: behavior on the user's own phone,
+# in-app update flow, or anything requiring a signed-in account.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: 'Ping versionCode to test (e.g. 647)'
+        required: true
+        default: '647'
+      apk_sha256:
+        description: 'Expected sha256 of the APK bytes'
+        required: true
+        default: '965fb6244fdba81bfc3585e8c971a0a52b34c4e2cf7d0d9baa903a2b61b0e5ff'
+      api_level:
+        description: 'Comma-separated API levels (23 = Android 6, 24 = Android 7)'
+        required: true
+        default: '24,23'
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    name: API ${{ matrix.api }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(format('[{0}]', inputs.api_level)) }}
+    steps:
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Download APK and verify sha256
+        run: |
+          set -euo pipefail
+          VC='${{ inputs.version_code }}'
+          WANT='${{ inputs.apk_sha256 }}'
+          URL="https://ping-app-15y.pages.dev/d/ping-${VC}.apk"
+          echo "GET $URL"
+          curl -sSL --fail --retry 3 -o ping.apk "$URL"
+          GOT=$(sha256sum ping.apk | awk '{print $1}')
+          SIZE=$(stat -c%s ping.apk)
+          echo "size=$SIZE"
+          echo "sha256=$GOT"
+          echo "expected=$WANT"
+          if [ "$GOT" != "$WANT" ]; then
+            echo "::error::sha256 mismatch - refusing to install"
+            exit 1
+          fi
+          echo "APK_SHA=$GOT" >> "$GITHUB_ENV"
+          echo "APK_SIZE=$SIZE" >> "$GITHUB_ENV"
+
+      - name: Show available system images for this API level
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null \
+            | grep -E "system-images;android-${{ matrix.api }};" | head -20 || true
+
+      - name: Boot emulator, install, launch, capture
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-boot-timeout: 900
+          script: |
+            set -x
+            adb devices
+            adb shell getprop ro.build.version.release
+            adb shell getprop ro.build.version.sdk
+            adb install -r ping.apk || adb install -r -d ping.apk
+            adb shell pm list packages | grep app.ping || echo "::error::app.ping not installed"
+            adb logcat -c
+            adb shell monkey -p app.ping -c android.intent.category.LAUNCHER 1
+            sleep 60
+            adb shell screencap -p /sdcard/shot1.png
+            adb pull /sdcard/shot1.png shot1-api${{ matrix.api }}.png
+            adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
+            adb logcat -d > logcat-api${{ matrix.api }}.txt
+            adb shell pidof app.ping && echo "process alive" || echo "process NOT alive"
+            echo "=== fatal / compat markers ==="
+            grep -nE "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|VerifyError|AndroidRuntime.*app\.ping|minSdk|INSTALL_FAILED" logcat-api${{ matrix.api }}.txt || echo "none found"
+
+      - name: Fail the job on crash or compat error
+        run: |
+          set -euo pipefail
+          F="logcat-api${{ matrix.api }}.txt"
+          if [ ! -f "$F" ]; then echo "::error::no logcat captured"; exit 1; fi
+          if grep -qE "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|VerifyError" "$F"; then
+            echo "::error::crash or API-compat error found on API ${{ matrix.api }}"
+            grep -nE -A15 "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|VerifyError" "$F" | head -120
+            exit 1
+          fi
+          echo "no fatal markers on API ${{ matrix.api }}"
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-${{ matrix.api }}-evidence
+          path: |
+            shot1-api*.png
+            logcat-api*.txt
+          if-no-files-found: warn
+          retention-days: 14
