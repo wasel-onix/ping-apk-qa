@@ -117,6 +117,8 @@ jobs:
             set -x
             if [ "${MIN_SDK:-0}" -gt "${{ matrix.api }}" ]; then echo "::notice::API ${{ matrix.api }} below minSdk ${MIN_SDK} - install not attempted"; echo "SKIP_INSTALL=1" >> "$GITHUB_ENV"; exit 0; fi
             adb devices
+            adb wait-for-device
+            echo "boot_completed=$(adb shell getprop sys.boot_completed | tr -d '\r')"
             adb shell getprop ro.build.version.release
             adb shell getprop ro.build.version.sdk
             adb install -r ping.apk || adb install -r -d ping.apk
@@ -147,7 +149,11 @@ jobs:
             exit 0
           fi
           F="logcat-api${{ matrix.api }}.txt"
-          if [ ! -f "$F" ]; then echo "::error::no logcat captured"; exit 1; fi
+          S="shot1-api${{ matrix.api }}.png"
+          if [ ! -s "$S" ] || [ ! -s "$F" ]; then
+            echo "::error::harness failure on API ${{ matrix.api }} - no screenshot or no logcat, so the app was never launched. This is not a pass."
+            exit 1
+          fi
           if grep -qE "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|VerifyError" "$F"; then
             echo "::error::crash or API-compat error found on API ${{ matrix.api }}"
             grep -nE -A15 "FATAL EXCEPTION|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|VerifyError" "$F" | head -120
@@ -165,17 +171,28 @@ jobs:
           OUT="qa/$VC/api-$API"
           mkdir -p "$OUT"
           F="logcat-api$API.txt"
+          SHOT="shot1-api$API.png"
+          CRASH=0
+          DISP=""
+          # "ok" must mean: a screenshot exists, a non-empty logcat exists, and the launch line is in it.
+          # Anything less is not_run / no_launch - never "ok".
           if [ "${SKIP_INSTALL:-0}" = "1" ]; then
             VERDICT="unsupported"
-            DISP=""
-            CRASH=0
+          elif [ ! -s "$SHOT" ] || [ ! -s "$F" ]; then
+            VERDICT="not_run"
           else
             DISP=$(grep -oE 'Displayed app[.]ping/[^:]*: [+]?[0-9a-zA-Z]+' "$F" | tail -1 || true)
-            CRASH=$(grep -cE 'FATAL EXCEPTION|VerifyError|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError' "$F" || true)
-            if [ "${CRASH:-0}" -gt 0 ]; then VERDICT="crash"; else VERDICT="ok"; fi
+            CRASH=$(grep -cE 'FATAL EXCEPTION|VerifyError|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError' "$F" 2>/dev/null || echo 0)
+            CRASH=${CRASH:-0}
+            if [ "$CRASH" -gt 0 ]; then VERDICT="crash"
+            elif [ -z "$DISP" ]; then VERDICT="no_launch"
+            else VERDICT="ok"; fi
           fi
-          printf '{"version_code":%s,"api_level":%s,"min_sdk":%s,"verdict":"%s","displayed":"%s","crash_lines":%s}\n' \
-            "$VC" "$API" "$MIN" "$VERDICT" "$DISP" "$CRASH" > "$OUT/result.json"
+          # crash_lines is always a number, so the file is always valid JSON
+          printf '{"version_code":%s,"api_level":%s,"min_sdk":%s,"verdict":"%s","displayed":"%s","crash_lines":%s,"shot_present":%s,"logcat_bytes":%s}\n' \
+            "$VC" "$API" "$MIN" "$VERDICT" "$DISP" "$CRASH" \
+            "$( [ -s "$SHOT" ] && echo true || echo false )" \
+            "$( [ -s "$F" ] && stat -c%s "$F" || echo 0 )" > "$OUT/result.json"
           if [ -f "shot1-api$API.png" ]; then cp "shot1-api$API.png" "$OUT/screen.png"; fi
           cat "$OUT/result.json"
           git config user.name "ping-qa-bot"
