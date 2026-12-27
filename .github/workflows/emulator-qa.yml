@@ -162,6 +162,15 @@ jobs:
             adb pull /sdcard/shot2.png shot2-api${{ matrix.api }}.png
             adb shell dumpsys activity activities > dumpsys2-api${{ matrix.api }}.txt
             adb logcat -d > logcat2-api${{ matrix.api }}.txt
+            adb shell am force-stop app.ping
+            sleep 2
+            adb logcat -c
+            adb shell monkey -p app.ping -c android.intent.category.LAUNCHER 1
+            sleep 20
+            adb shell screencap -p /sdcard/shot3.png
+            adb pull /sdcard/shot3.png shot3-api${{ matrix.api }}.png
+            adb shell dumpsys activity activities > dumpsys3-api${{ matrix.api }}.txt
+            adb logcat -d > logcat3-api${{ matrix.api }}.txt
             python3 -m pip install --quiet --disable-pip-version-check pillow || true
             python3 -c "from PIL import Image; im=Image.open('shot1-api${{ matrix.api }}.png'); im.thumbnail((240,240)); im.convert('RGB').save('small-api${{ matrix.api }}.jpg', quality=40)" || true
             ls -l small-api${{ matrix.api }}.jpg || echo "NO_SMALL_JPEG"
@@ -223,20 +232,31 @@ jobs:
             FOCUS=$(grep -c 'FocusEvent' "$F2" 2>/dev/null || echo 0)
           fi
           FOCUS=${FOCUS:-0}
+          S3="shot3-api$API.png"
+          F3="logcat3-api$API.txt"
+          SECOND=false
+          ANR3=0
+          if [ -s "$S3" ] && [ -s "$F3" ]; then
+            ANR3=$(grep -c 'ANR in app.ping' "$F3" 2>/dev/null || echo 0)
+            ANR3=${ANR3:-0}
+            if [ "$ANR3" = "0" ] && grep -qE 'Displayed app[.]ping/' "$F3"; then SECOND=true; fi
+          fi
           if [ "${SKIP_INSTALL:-0}" = "1" ]; then VERDICT="unsupported"
           elif [ ! -s "$SHOT" ] || [ ! -s "$F" ]; then VERDICT="not_run"
           elif [ "$CRASH" -gt 0 ]; then VERDICT="crash"
           elif [ -n "$DISP" ] || [ -n "$MRES" ]; then VERDICT="ok"
           else VERDICT="no_launch"; fi
-          printf '{"version_code":%s,"api_level":%s,"min_sdk":%s,"verdict":"%s","displayed":"%s","mresumed":"%s","focus_timeout":%s,"dialog_tapped":%s,"crash_lines":%s,"shot_present":%s,"shot2_present":%s,"logcat_bytes":%s}\n' \
+          printf '{"version_code":%s,"api_level":%s,"min_sdk":%s,"verdict":"%s","displayed":"%s","mresumed":"%s","focus_timeout":%s,"dialog_tapped":%s,"crash_lines":%s,"shot_present":%s,"shot2_present":%s,"second_launch_ok":%s,"second_anr":%s,"logcat_bytes":%s}\n' \
             "$VC" "$API" "$MIN" "$VERDICT" "$DISP" "$MRES" "$FOCUS" \
             "$( [ -s "$SHOT2" ] && echo true || echo false )" \
             "$CRASH" \
             "$( [ -s "$SHOT" ] && echo true || echo false )" \
             "$( [ -s "$SHOT2" ] && echo true || echo false )" \
+            "$SECOND" "$ANR3" \
             "$( [ -s "$F" ] && stat -c%s "$F" || echo 0 )" > "$OUT/result.json"
           if [ -s "$SHOT" ]; then cp "$SHOT" "$OUT/screen.png"; fi
           if [ -s "$SHOT2" ]; then cp "$SHOT2" "$OUT/screen2.png"; fi
+          if [ -s "$S3" ]; then cp "$S3" "$OUT/screen3.png"; fi
           cat "$OUT/result.json"
           git config user.name "ping-qa-bot"
           git config user.email "ping-qa@users.noreply.github.com"
@@ -260,8 +280,10 @@ jobs:
           path: |
             shot1-api*.png
             shot2-api*.png
+            shot3-api*.png
             logcat-api*.txt
             logcat2-api*.txt
+            logcat3-api*.txt
             dumpsys*.txt
             ui-api*.xml
           if-no-files-found: warn
