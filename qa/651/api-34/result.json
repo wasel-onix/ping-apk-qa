@@ -1,1 +1,2 @@
-{"version_code":651,"api_level":34,"min_sdk":26,"verdict":"crash","displayed":"","crash_lines":1,"shot_present":true,"logcat_bytes":254104}
+{"version_code":651,"api_level":34,"min_sdk":26,"verdict":"no_launch","displayed":"","crash_lines":0
+0,"shot_present":true,"logcat_bytes":225094}
