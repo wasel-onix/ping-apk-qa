@@ -217,7 +217,7 @@ jobs:
           fi
           CRASH=${CRASH:-0}
           if [ -f "$D2" ]; then
-            MRES=$(grep -oE 'mResumedActivity[^}]*app[.]ping[^ }]*' "$D2" | head -1 || true)
+            MRES=$(grep -E 'mResumedActivity|topResumedActivity' "$D2" | grep -oE 'app[.]ping/[^ }]*' | head -1 || true)
           fi
           if [ -f "$F2" ]; then
             FOCUS=$(grep -c 'FocusEvent' "$F2" 2>/dev/null || echo 0)
