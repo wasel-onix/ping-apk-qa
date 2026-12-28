@@ -18,6 +18,14 @@ on:
         description: 'Comma separated API levels'
         required: true
         default: '30,36'
+      signin_email:
+        description: 'Optional: email to sign in with (leave empty to skip)'
+        required: false
+        default: ''
+      signin_code:
+        description: 'Optional: 6-digit code for signin_email (never logged)'
+        required: false
+        default: ''
 permissions:
   contents: write
 jobs:
@@ -72,6 +80,31 @@ jobs:
             adb pull /sdcard/ui_online.xml ui_online_$API.xml || true
             adb shell screencap -p /sdcard/s_online.png
             adb pull /sdcard/s_online.png shot_online_$API.png
+            if [ -n "${{ inputs.signin_email }}" ]; then
+              echo "=== SIGN IN + SETTINGS ROUTES ==="
+              sh signin.sh "${{ inputs.signin_email }}" "${{ inputs.signin_code }}" "$API" || true
+              sleep 6
+              dump(){ adb shell uiautomator dump /sdcard/$1.xml >/dev/null 2>&1 || true; adb pull /sdcard/$1.xml $1_$API.xml >/dev/null 2>&1 || true; }
+              tapid(){ T=$(python3 tapby.py "$1_$API.xml" "$2"); echo "TAP($2) -> $T"; if [ "$T" != "NOTFOUND" ] && [ -n "$T" ]; then adb shell input tap $T; fi; }
+              dump s0
+              echo "S0 screen: $(grep -o 'settings_title\|compose\|chat' s0_$API.xml | sort -u | tr '\n' ' ')"
+              tapid s0 ":id/settings"
+              sleep 4
+              dump s1
+              echo "S1 in_settings=$(grep -c settings_title s1_$API.xml)"
+              adb shell input keyevent 4
+              sleep 4
+              dump s2
+              echo "S2 after_back_in_settings=$(grep -c settings_title s2_$API.xml) support_opened=$(grep -c '\u062f\u0639\u0645 Ping' s2_$API.xml)"
+              tapid s2 ":id/settings"
+              sleep 4
+              dump s3
+              tapid s3 ":id/settings_support_row"
+              sleep 5
+              dump s4
+              echo "S4 support_chat=$(grep -c '\u062f\u0639\u0645 Ping' s4_$API.xml)"
+              adb shell dumpsys activity activities | grep -E 'mResumedActivity' || true
+            fi
             echo "=== SLOW NETWORK COLD START (gsm speed + gprs delay) ==="
             adb emu network speed gsm || true
             adb emu network delay gprs || true
@@ -148,6 +181,11 @@ jobs:
             gfx_slow_*.txt
             logcat_slow_*.txt
             ui_slow_*.xml
+            s0_*.xml
+            s1_*.xml
+            s2_*.xml
+            s3_*.xml
+            s4_*.xml
             shot_slow_*.png
             ui_online_*.xml
             ui_offline_*.xml
