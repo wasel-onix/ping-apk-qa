@@ -1,0 +1,111 @@
+name: First launch measurement
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: 'Ping versionCode under test'
+        required: true
+        default: '686'
+      apk_url:
+        description: 'APK URL'
+        required: true
+        default: 'https://ping-app-15y.pages.dev/d/ping-686.apk'
+      apk_sha256:
+        description: 'Expected sha256'
+        required: true
+        default: '722497bdf0dec31e1081e1a5370a8c5a9820c7eac55a84ef4648b2923aafcdf3'
+      api_level:
+        description: 'Comma separated API levels'
+        required: true
+        default: '30,36'
+permissions:
+  contents: write
+jobs:
+  measure:
+    name: First launch API ${{ matrix.api }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(format('[{0}]', inputs.api_level)) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Measure first launch
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: false
+          script: |
+            API=${{ matrix.api }}
+            curl -sL -o app.apk "${{ inputs.apk_url }}"
+            echo "downloaded $(stat -c%s app.apk) bytes"
+            sha256sum app.apk | tee sha_$API.txt
+            adb install -r app.apk || adb install -r app.apk
+            adb shell dumpsys package app.ping | grep -E 'versionName|versionCode' | tee pkg_before_$API.txt
+            echo "=== ONLINE COLD START ==="
+            adb shell am force-stop app.ping
+            sleep 2
+            adb shell dumpsys netstats detail > net_before_online_$API.txt
+            adb shell dumpsys gfxinfo app.ping reset || true
+            adb logcat -c
+            adb shell am start -W -n app.ping/.MainActivity | tee start_online_$API.txt
+            sleep 25
+            adb shell dumpsys netstats detail > net_after_online_$API.txt
+            adb shell dumpsys gfxinfo app.ping > gfx_online_$API.txt || true
+            adb shell dumpsys notification --noredact > notif_online_$API.txt
+            grep -iE 'ping_updates|app\.ping' notif_online_$API.txt | head -30 > notifhit_online_$API.txt || true
+            adb logcat -d > logcat_online_$API.txt
+            adb shell screencap -p /sdcard/s_online.png
+            adb pull /sdcard/s_online.png shot_online_$API.png
+            echo "=== OFFLINE COLD START ==="
+            adb shell svc wifi disable || true
+            adb shell svc data disable || true
+            adb shell settings put global airplane_mode_on 1 || true
+            adb shell am broadcast -a android.intent.action.AIRPLANE_MODE || true
+            sleep 3
+            adb shell am force-stop app.ping
+            sleep 2
+            adb logcat -c
+            adb shell am start -W -n app.ping/.MainActivity | tee start_offline_$API.txt
+            sleep 25
+            adb shell dumpsys gfxinfo app.ping > gfx_offline_$API.txt || true
+            adb logcat -d > logcat_offline_$API.txt
+            adb shell screencap -p /sdcard/s_offline.png
+            adb pull /sdcard/s_offline.png shot_offline_$API.png
+            adb shell dumpsys package app.ping | grep -E 'versionName|versionCode' | tee pkg_after_$API.txt
+            echo "=== NET BYTES ==="
+            grep -iE 'app\.ping|uid=' net_after_online_$API.txt | head -20 || true
+            echo "=== START TIMES ==="
+            cat start_online_$API.txt start_offline_$API.txt
+      - name: Upload measurement
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: first-launch-api${{ matrix.api }}
+          path: |
+            start_online_*.txt
+            start_offline_*.txt
+            net_before_online_*.txt
+            net_after_online_*.txt
+            gfx_online_*.txt
+            gfx_offline_*.txt
+            notif_online_*.txt
+            notifhit_online_*.txt
+            logcat_online_*.txt
+            logcat_offline_*.txt
+            pkg_before_*.txt
+            pkg_after_*.txt
+            sha_*.txt
+            shot_online_*.png
+            shot_offline_*.png
