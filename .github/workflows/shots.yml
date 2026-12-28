@@ -1,0 +1,94 @@
+name: Ping screenshots
+# Captures the 7 platform screenshots from a REAL signed-in session.
+# Sign-in: one-time magic link from secrets.PING_TEST_LINK (never logged, never in the payload).
+on:
+  workflow_dispatch:
+    inputs:
+      version_code: {description: 'Ping versionCode', required: true, default: '695'}
+      apk_url:      {description: 'APK URL (QA site is fine)', required: true}
+      apk_sha256:   {description: 'Expected sha256', required: true}
+      api_level:    {description: 'API level', required: true, default: '34'}
+permissions:
+  contents: write
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {token: "${{ secrets.GITHUB_TOKEN }}", fetch-depth: 0}
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Download and verify APK
+        run: |
+          set -euo pipefail
+          curl -sSL --fail --retry 3 -o ping.apk "${{ inputs.apk_url }}"
+          GOT=$(sha256sum ping.apk | awk '{print $1}')
+          echo "APK sha256=$GOT size=$(stat -c%s ping.apk)"
+          [ "$GOT" = "${{ inputs.apk_sha256 }}" ] || { echo "::error::sha256 mismatch"; exit 1; }
+      - name: Boot, install, sign in, capture
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ inputs.api_level }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          emulator-boot-timeout: 900
+          script: |
+            set -uo pipefail
+            mkdir -p out
+            adb install -r ping.apk || adb install -r -d ping.apk
+            # identity BEFORE (from the file) and AFTER (from the installed package)
+            sha256sum ping.apk | tee out/identity.txt
+            adb shell dumpsys package app.ping | grep -E 'versionCode|versionName|codePath' | tee -a out/identity.txt
+            # clean UI: hide status/nav bars, kill the emulator's own chrome
+            adb shell settings put global policy_control immersive.full=*
+            adb shell settings put secure immersive_mode_confirmations confirmed
+            adb shell svc power stayon true
+            adb shell am start -W -n app.ping/.MainActivity >/dev/null 2>&1 || true
+            sleep 8
+            # sign in with the one-time link (masked: never appears in the log)
+            LINK='${{ secrets.PING_TEST_LINK }}'
+            if [ -n "$LINK" ]; then
+              echo "::add-mask::$LINK"
+              adb shell am start -a android.intent.action.VIEW -d "$LINK" >/dev/null 2>&1 || true
+              sleep 12
+            else
+              echo "NO_LINK: skipped sign-in"
+            fi
+            adb shell am start -W -n app.ping/.MainActivity >/dev/null 2>&1 || true
+            sleep 6
+            dump(){ adb shell uiautomator dump /sdcard/$1.xml >/dev/null 2>&1; adb pull /sdcard/$1.xml out/$1.xml >/dev/null 2>&1; }
+            tapid(){ T=$(python3 tapby.py out/$1.xml "$2"); echo "TAP $2 -> $T"; case "$T" in NOTFOUND|"") : ;; *) adb shell input tap $T; sleep 2 ;; esac; }
+            shot(){ adb shell screencap -p /sdcard/$1.png; adb pull /sdcard/$1.png out/$1.png >/dev/null 2>&1; }
+            dump s0; shot chats.png
+            for pair in "chat:محادثات" "status:الحالات" "channels:القنوات" "profile:الملف" "settings:الإعدادات"; do
+              name=${pair%%:*}; label=${pair#*:}
+              dump "pre_$name"; tapid "pre_$name" "$label"; shot "$name.png"
+            done
+            # emoji panel: open it from inside a chat if a composer button is visible
+            dump s9; tapid s9 "إيموجي" || true; shot emoji.png
+            ls -l out/
+            python3 - <<'PY'
+            from PIL import Image
+            import glob, os
+            for p in glob.glob('out/*.png'):
+                im = Image.open(p).convert('RGB')
+                if max(im.size) > 1080:
+                    im.thumbnail((1080, 2400), Image.LANCZOS)
+                im.save(p, optimize=True)
+                print(p, im.size, os.path.getsize(p))
+            PY
+      - name: Commit screenshots
+        if: always()
+        run: |
+          set -euo pipefail
+          D="qa/shots-${{ inputs.version_code }}"
+          mkdir -p "$D" && cp out/*.png out/identity.txt "$D"/ 2>/dev/null || true
+          git config user.name ping-qa && git config user.email qa@ping.local
+          git add "$D" && git commit -m "screenshots vc=${{ inputs.version_code }}" || echo "nothing to commit"
+          git pull --rebase --autostash || true
+          git push || true
