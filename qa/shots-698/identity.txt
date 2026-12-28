@@ -1,0 +1,4 @@
+964e80a2010b27eb1dc99132a8387cccc078273e376fdd32451efce7bbf0ac69  ping.apk
+    codePath=/data/app/~~E2j3hAr4ukJlyzBtmRlTlQ==/app.ping-jh5akFKOwS-HTxsLuo4B9Q==
+    versionCode=698 minSdk=26 targetSdk=34
+    versionName=1.5.698
