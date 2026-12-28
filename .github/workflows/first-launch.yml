@@ -66,14 +66,37 @@ jobs:
             adb shell dumpsys notification --noredact > notif_online_$API.txt
             grep -iE 'ping_updates|app\.ping' notif_online_$API.txt | head -30 > notifhit_online_$API.txt || true
             adb logcat -d > logcat_online_$API.txt
+            adb shell uiautomator dump /sdcard/ui_online.xml || true
+            adb pull /sdcard/ui_online.xml ui_online_$API.xml || true
             adb shell screencap -p /sdcard/s_online.png
             adb pull /sdcard/s_online.png shot_online_$API.png
+            echo "=== SLOW NETWORK COLD START (gsm speed + gprs delay) ==="
+            adb emu network speed gsm || true
+            adb emu network delay gprs || true
+            sleep 2
+            adb shell am force-stop app.ping
+            sleep 2
+            adb logcat -c
+            adb shell am start -W -n app.ping/.MainActivity | tee start_slow_$API.txt
+            sleep 30
+            adb shell uiautomator dump /sdcard/ui_slow.xml || true
+            adb pull /sdcard/ui_slow.xml ui_slow_$API.xml || true
+            adb shell screencap -p /sdcard/s_slow.png
+            adb pull /sdcard/s_slow.png shot_slow_$API.png
+            adb shell dumpsys gfxinfo app.ping > gfx_slow_$API.txt || true
+            adb logcat -d > logcat_slow_$API.txt
+            adb emu network speed full || true
+            adb emu network delay none || true
             echo "=== OFFLINE COLD START ==="
+            adb shell cmd connectivity airplane-mode enable || true
             adb shell svc wifi disable || true
             adb shell svc data disable || true
-            adb shell settings put global airplane_mode_on 1 || true
-            adb shell am broadcast -a android.intent.action.AIRPLANE_MODE || true
-            sleep 3
+            sleep 5
+            if adb shell ping -c 1 -W 2 8.8.8.8 >/dev/null 2>&1; then
+              echo "NETWORK STILL REACHABLE - offline test INVALID" | tee offline_valid_$API.txt
+            else
+              echo "OFFLINE CONFIRMED" | tee offline_valid_$API.txt
+            fi
             adb shell am force-stop app.ping
             sleep 2
             adb logcat -c
@@ -81,6 +104,8 @@ jobs:
             sleep 25
             adb shell dumpsys gfxinfo app.ping > gfx_offline_$API.txt || true
             adb logcat -d > logcat_offline_$API.txt
+            adb shell uiautomator dump /sdcard/ui_offline.xml || true
+            adb pull /sdcard/ui_offline.xml ui_offline_$API.xml || true
             adb shell screencap -p /sdcard/s_offline.png
             adb pull /sdcard/s_offline.png shot_offline_$API.png
             adb shell dumpsys package app.ping | grep -E 'versionName|versionCode' | tee pkg_after_$API.txt
@@ -109,3 +134,11 @@ jobs:
             sha_*.txt
             shot_online_*.png
             shot_offline_*.png
+            start_slow_*.txt
+            gfx_slow_*.txt
+            logcat_slow_*.txt
+            ui_slow_*.xml
+            shot_slow_*.png
+            ui_online_*.xml
+            ui_offline_*.xml
+            offline_valid_*.txt
