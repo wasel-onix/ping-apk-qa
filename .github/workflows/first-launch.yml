@@ -48,6 +48,8 @@ jobs:
           disable-animations: false
           script: |
             API=${{ matrix.api }}
+            set -u
+            need(){ if [ ! -s "$1" ]; then echo "PHASE FAILED: $1 missing or empty"; exit 1; fi; if ! grep -q "TotalTime" "$1"; then echo "PHASE FAILED: $1 has no TotalTime"; exit 1; fi; echo "OK $1: $(grep TotalTime "$1" | head -1)"; }
             curl -sL -o app.apk "${{ inputs.apk_url }}"
             echo "downloaded $(stat -c%s app.apk) bytes"
             sha256sum app.apk | tee sha_$API.txt
@@ -91,9 +93,11 @@ jobs:
             adb shell cmd connectivity airplane-mode enable || true
             adb shell svc wifi disable || true
             adb shell svc data disable || true
-            sleep 5
+            adb shell settings put global airplane_mode_on 1 || true
+            sleep 8
             if adb shell ping -c 1 -W 2 8.8.8.8 >/dev/null 2>&1; then
-              echo "NETWORK STILL REACHABLE - offline test INVALID" | tee offline_valid_$API.txt
+              echo "INVALID: network still reachable" | tee offline_valid_$API.txt
+              echo "PHASE FAILED: could not cut the network on api$API"; exit 1
             else
               echo "OFFLINE CONFIRMED" | tee offline_valid_$API.txt
             fi
@@ -109,6 +113,11 @@ jobs:
             adb shell screencap -p /sdcard/s_offline.png
             adb pull /sdcard/s_offline.png shot_offline_$API.png
             adb shell dumpsys package app.ping | grep -E 'versionName|versionCode' | tee pkg_after_$API.txt
+            need start_online_$API.txt
+            need start_slow_$API.txt
+            need start_offline_$API.txt
+            if grep -q 'INVALID' offline_valid_$API.txt; then echo "PHASE FAILED: offline test did not actually cut the network"; exit 1; fi
+            echo "ALL THREE PHASES MEASURED"
             echo "=== NET BYTES ==="
             grep -iE 'app\.ping|uid=' net_after_online_$API.txt | head -20 || true
             echo "=== START TIMES ==="
